@@ -1,3 +1,4 @@
+import { createServer as createTcpServer } from "node:net";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, describe, expect, it } from "vitest";
@@ -143,6 +144,37 @@ describe("runHttpCheck", () => {
     const out = await runHttpCheck("http://10.0.0.1/", 2_000, fetchImpl);
     expect(out.ok).toBe(false);
     expect(out.error).toBe("fetch failed (CERT_HAS_EXPIRED)");
+  });
+
+  // Node 24's fetch leaves the parser error's code undefined; Node 22's sets it.
+  it.each([
+    ["garbage\r\n\r\n", "HPE_INVALID_CONSTANT"],
+    ["HTTP/9.9 200 OK\r\n\r\n", "HPE_INVALID_VERSION"],
+    ["HTTP/1.1 2x0 OK\r\n\r\n", "HPE_INVALID_STATUS"],
+    ["HTTP/1.1 200 OK\r\nContent-Length: abc\r\n\r\n", "HPE_INVALID_CONTENT_LENGTH"],
+  ])("names the parser code for a malformed response %j", async (raw, code) => {
+    const server = createTcpServer((c) => {
+      c.on("error", () => {});
+      c.once("data", () => c.end(raw));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const { port } = server.address() as { port: number };
+      const out = await runHttpCheck(`http://127.0.0.1:${port}/`, 2_000);
+      expect(out.error).toBe(`fetch failed (${code})`);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("says no code rather than 'undefined' when the parser gives none", async () => {
+    const fetchImpl = (async () => {
+      const cause = Object.assign(new Error("Response does not match (Something new)"), { code: undefined });
+      cause.name = "HTTPParserError";
+      throw Object.assign(new TypeError("fetch failed"), { cause });
+    }) as unknown as typeof fetch;
+    const out = await runHttpCheck("http://10.0.0.1/", 2_000, fetchImpl);
+    expect(out.error).toBe("fetch failed");
   });
 
   it("rejects a non-http scheme on the monitor's own target", async () => {

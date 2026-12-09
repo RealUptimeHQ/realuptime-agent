@@ -280,13 +280,31 @@ function portFor(target: URL): number {
  */
 function describeFetchError(err: unknown): string {
   const cause = (err as { cause?: unknown })?.cause;
-  const code =
-    cause && typeof cause === "object" && "code" in cause
-      ? String((cause as { code: unknown }).code)
-      : undefined;
+  const raw = cause && typeof cause === "object" ? (cause as { code?: unknown }).code : undefined;
+  const code = raw === undefined || raw === null ? parserErrorCode(cause) : String(raw);
   const message = err instanceof Error ? err.message : String(err);
   return code ? `${message} (${code})` : message;
 }
+
+/**
+ * The HTTP parser's code for a malformed response. Node 24's fetch (undici 7)
+ * leaves `code` undefined on these errors, where Node 22's set it, so it is
+ * recovered from the parser's own fixed reason text; both spell the reasons
+ * as matched here. Undefined for anything else.
+ */
+function parserErrorCode(cause: unknown): string | undefined {
+  if (!(cause instanceof Error) || cause.name !== "HTTPParserError") return undefined;
+  for (const [reason, code] of PARSER_REASONS) if (reason.test(cause.message)) return code;
+  return undefined;
+}
+
+const PARSER_REASONS: [RegExp, string][] = [
+  [/\(Expected HTTP\//, "HPE_INVALID_CONSTANT"],
+  [/\(Invalid (HTTP|major|minor) version\)/, "HPE_INVALID_VERSION"],
+  [/\(Invalid (status code|response status)\)/, "HPE_INVALID_STATUS"],
+  [/\((Invalid character in Content-Length|Content-Length overflow)\)/, "HPE_INVALID_CONTENT_LENGTH"],
+  [/\(Invalid header token\)/, "HPE_INVALID_HEADER_TOKEN"],
+];
 
 /** The content codings this agent decodes, as they are named in a reason. */
 const DECODED_CODINGS: Record<string, string> = { gzip: "gzip", "x-gzip": "gzip", deflate: "deflate", br: "br" };
