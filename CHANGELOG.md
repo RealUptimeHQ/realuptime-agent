@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.6 (2026-12-09)
+
+
+### Bug Fixes
+
+* **agent:** name the HTTP parser error on Node 24; gate reads fetched server files (REA-2031)
+
 ## 0.5.5 (2026-11-14)
 
 
