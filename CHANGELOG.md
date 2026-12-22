@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0 (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **egress:** enforce the private-address rule by default (REA-1013)
+
+### Features
+
+* **egress:** enforce the private-address rule by default (REA-1013)
+
 ## 0.5.6 (2026-12-09)
 
 
