@@ -250,8 +250,10 @@ describe("parsePortRanges", () => {
 });
 
 describe("loadEgressPolicy", () => {
-  it("defaults to report-only, which is the staged rollout in section 8", () => {
-    expect(loadEgressPolicy({}).mode).toBe("report");
+  it("defaults to enforce (REA-1013)", () => {
+    expect(loadEgressPolicy({}).mode).toBe("enforce");
+    expect(loadEgressPolicy({ REALUPTIME_EGRESS_POLICY: "bogus" }).mode).toBe("enforce");
+    expect(loadEgressPolicy({ REALUPTIME_EGRESS_POLICY: " Report " }).mode).toBe("report");
   });
 
   it("an explicit setting always wins", () => {
@@ -267,7 +269,7 @@ describe("loadEgressPolicy", () => {
   });
 
   it("an unrecognized mode falls back to the default rather than erroring", () => {
-    expect(loadEgressPolicy({ REALUPTIME_EGRESS_POLICY: "yes please" }).mode).toBe("report");
+    expect(loadEgressPolicy({ REALUPTIME_EGRESS_POLICY: "yes please" }).mode).toBe("enforce");
   });
 
   it("loopback is off unless it is exactly true", () => {

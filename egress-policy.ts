@@ -356,27 +356,17 @@ function matchesAllowlist(target: EgressTarget, matchers: readonly TargetMatcher
  * and there is no code path by which it could be: nothing in this file takes
  * server-supplied input.
  *
- * ## Why `report` is the default, for exactly one release
+ * ## Why `enforce` is the default
  *
- * `docs/private-probe-locations.md` section 8 names the one real risk in the
- * whole phase: rule 3.3a refuses a target some customer legitimately points an
- * agent at on the public internet (a SaaS vendor reachable only from their
- * allowlisted egress IP is the realistic case, and it is a good use of an
- * agent). Enforcing on the release that introduces the rule breaks that
- * customer's monitoring with no warning and no data behind the decision.
+ * `docs/private-probe-locations.md` section 8 named the one real risk: rule
+ * 3.3a refuses a public target some customer legitimately points an agent at.
+ * So the rule shipped first in report-only mode, and enforcement is now the
+ * default (REA-1013).
  *
- * So this release ships the rule in report-only mode: the agent probes exactly
- * as it did before, logs every target it WOULD have refused, and the counts go
- * on the health line. Enforcement becomes the default one release later, with
- * real numbers behind it. This is the measure-before-you-gate posture
- * `docs/probe-quarantine.md` phase 1 and the cadence-tier work both used.
- *
- * Two things override the default:
- *
- *  - `REALUPTIME_EGRESS_POLICY=enforce` (or `report`), which always wins.
- *  - Setting an allowlist. A customer who declares `REALUPTIME_ALLOW_TARGETS`
- *    or `REALUPTIME_ALLOW_PORTS` cannot plausibly have meant "and ignore it",
- *    so declaring one flips the default to `enforce`.
+ * `REALUPTIME_EGRESS_POLICY=report` still keeps the old behaviour for a
+ * machine that needs it: it probes as before and logs what it would refuse.
+ * An allowlist (`REALUPTIME_ALLOW_TARGETS`, `REALUPTIME_ALLOW_PORTS`) narrows
+ * what enforcement admits; it does not change the mode.
  *
  * The always-enforced classes (metadata, link-local, multicast, unspecified,
  * unparseable) ignore the mode entirely, in both directions.
@@ -386,12 +376,7 @@ export function loadEgressPolicy(env: NodeJS.ProcessEnv = process.env): EgressPo
   const allowPorts = parsePortRanges(env.REALUPTIME_ALLOW_PORTS ?? "");
   const declared = (env.REALUPTIME_EGRESS_POLICY ?? "").trim().toLowerCase();
 
-  let mode: EgressMode;
-  if (declared === "enforce" || declared === "report") {
-    mode = declared;
-  } else {
-    mode = allowTargets.length > 0 || allowPorts.length > 0 ? "enforce" : "report";
-  }
+  const mode: EgressMode = declared === "report" ? "report" : "enforce";
 
   return {
     mode,

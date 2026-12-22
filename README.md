@@ -227,7 +227,7 @@ holds values for authenticated checks and cannot change what the agent does.
 | `REALUPTIME_LOG_UNITS` | No | none | Comma-separated systemd unit names (`nginx,postgresql@16`). Off by default: set it to let this agent capture a short journald tail from those units, but only when the server asks for one. See [Log snapshots](#log-snapshots) below. |
 | `REALUPTIME_LOG_DOCKER_ENABLED` | No | `false` | `true` opts this host's already-monitored containers into a `docker logs` tail under the same conditions as `REALUPTIME_LOG_UNITS`. No separate container list. |
 | `REALUPTIME_LOG_LINES` | No | `50` | Lines requested per source when a snapshot is captured, clamped to 1-200. |
-| `REALUPTIME_EGRESS_POLICY` | No | `report` | `report` or `enforce`. See [Where this agent will dial](#where-this-agent-will-dial) below. Declaring an allowlist flips the default to `enforce`. |
+| `REALUPTIME_EGRESS_POLICY` | No | `enforce` | `enforce` or `report`. See [Where this agent will dial](#where-this-agent-will-dial) below. |
 | `REALUPTIME_ALLOW_TARGETS` | No | none | Comma-separated CIDRs, bare addresses, or hostname suffixes (`10.0.0.0/8, fd00::/8, .corp.example.com`). When set, a target outside it is refused before any packet leaves. |
 | `REALUPTIME_ALLOW_PORTS` | No | none | Comma-separated ports or ranges (`5432, 8000-8999`). When set, a target on any other port is refused. |
 | `REALUPTIME_ALLOW_LOOPBACK` | No | `false` | `true` lets this agent probe `127.0.0.1` and `::1`. Off by default so a container sharing a host network does not become a probe of that host by accident. |
@@ -267,15 +267,13 @@ families. There is no setting that lifts this, because there is no legitimate
 uptime check against an endpoint whose read is a credential. Link-local,
 multicast, broadcast and reserved addresses are refused on the same terms.
 
-**Public addresses are refused, and by default the refusal is only reported.**
+**Public addresses are refused.**
 Monitoring a public target is what RealUptime's own regional fleet is for, and
 it does that from ten places instead of one, so an agent that cannot reach the
 public internet loses you nothing and is worthless to anyone who compromises
-RealUptime. This release ships the rule in `report` mode: the agent probes
-exactly as it did before and writes one log line per target it would have
-refused, so you can see what enforcement would cost before it costs you
-anything. Set `REALUPTIME_EGRESS_POLICY=enforce` to turn it on now. A later
-agent release makes `enforce` the default.
+RealUptime. If a machine needs the old behaviour, set
+`REALUPTIME_EGRESS_POLICY=report`: the agent then probes as before and writes
+one log line per target it would have refused.
 
 **You can narrow it further, and only you can widen it.**
 `REALUPTIME_ALLOW_TARGETS` and `REALUPTIME_ALLOW_PORTS` are read from this
