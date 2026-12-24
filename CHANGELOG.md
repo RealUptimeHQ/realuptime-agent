@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1 (2026-12-24)
+
+
+### Bug Fixes
+
+* **install:** the installer checks that the agent runs, and explains a machine without systemd (REA-1013)
+
 ## 0.7.0 (2026-12-24)
 
 
