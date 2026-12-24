@@ -16,7 +16,7 @@
 # `sha256sum install.sh`), so a change here without regenerating that
 # checksum fails the suite rather than shipping a script whose published
 # hash no longer matches what `curl | sh` actually fetches.
-INSTALLER_SCRIPT_VERSION="8"
+INSTALLER_SCRIPT_VERSION="9"
 #
 # What it does, in order, and nothing else:
 #   1. Picks a method by what can actually be done on this host. On macOS
@@ -290,6 +290,24 @@ verify_image() {
   fi
 }
 
+# systemd runs this machine. The systemctl command alone is not enough: a
+# container often has it with no systemd behind it.
+systemd_ok() {
+  command -v systemctl >/dev/null 2>&1 && systemctl show --property=Version >/dev/null 2>&1
+}
+
+# Watches the new container for five seconds. Docker restarts a program that
+# cannot run, so a restart is a failure as much as a stop. Leaves the last
+# line the container wrote in container_why.
+container_stays_up() {
+  for _ in 1 2 3 4 5; do
+    sleep 1
+    [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' realuptime-agent 2>/dev/null)" = "true 0" ] && continue
+    container_why="$(docker logs --tail 1 realuptime-agent 2>&1 | head -n 1)"
+    return 1
+  done
+}
+
 install_docker() {
   say "installing with Docker ($IMAGE)"
   verify_image "$IMAGE"
@@ -336,6 +354,16 @@ install_docker() {
         die "could not pull $IMAGE: the registry denied the request. This means the registry is not letting this host read the image, or your \`docker login ghcr.io\` lost read access to it. Check access to ghcr.io/realuptimehq/agent, or install with --method systemd instead (needs Node.js 22+, no Docker). Raw error: $run_out" ;;
       *) die "docker run failed: $run_out" ;;
     esac
+  fi
+  if ! container_stays_up; then
+    # Docker was our pick, and the signed release runs without it.
+    if [ "$METHOD_CHOSEN_BY_US" = 1 ] && systemd_ok; then
+      say "the container did not stay running (${container_why:-it wrote no message}); installing the release without Docker instead"
+      docker rm -f realuptime-agent >/dev/null 2>&1 || true
+      install_systemd
+      return
+    fi
+    die "the container started but did not stay running. Its last message: ${container_why:-none}. See all of them with: docker logs realuptime-agent"
   fi
   say "done. The agent is running as container 'realuptime-agent'; it appears in the dashboard within a minute."
 }
@@ -393,7 +421,8 @@ binary_arch() {
 }
 
 install_systemd() {
-  need curl; need tar; need systemctl
+  systemd_ok || die "this machine does not run systemd, so the agent cannot be installed as a service here. Start Docker on it, or install Docker, and run this again. To run the agent under another service manager, see https://docs.realuptime.io/monitor-agent#install"
+  need curl; need tar
 
   tag="$(resolve_agent_tag)" || exit 1
   version="${tag#agent-}"

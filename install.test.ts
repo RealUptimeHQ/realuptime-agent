@@ -305,7 +305,14 @@ describe("install.sh when the agent image cannot be pulled (REA-841)", () => {
  * followed as far as its first download, which the fake `curl` fails.
  */
 describe("install.sh picks a method by what can actually be done", () => {
-  function fakeEnv(opts: { pull: "ok" | "denied" | "arch" | "offline"; node?: boolean; os?: string }) {
+  function fakeEnv(opts: {
+    pull: "ok" | "denied" | "arch" | "offline";
+    node?: boolean;
+    os?: string;
+    /** The container stays up after docker run. */
+    up?: boolean;
+    systemd?: boolean;
+  }) {
     const dir = mkdtempSync(join(tmpdir(), "agent-install-pick-"));
     const bin = join(dir, "bin");
     mkdirSync(bin);
@@ -327,8 +334,10 @@ describe("install.sh picks a method by what can actually be done", () => {
         : 'echo "Error response from daemon: denied: requested access to the resource is denied" >&2; exit 1';
     write(
       "docker",
-      `case "$1" in info) exit 0;; pull) ${pullBody};; rm) exit 0;; run) ${runBody};; esac; exit 0`,
+      `case "$1" in info) exit 0;; pull) ${pullBody};; rm) exit 0;; run) ${runBody};; inspect) echo "${opts.up === false ? "true 1" : "true 0"}";; logs) echo "exec /usr/local/bin/node: exec format error";; esac; exit 0`,
     );
+    write("systemctl", `exit ${opts.systemd === false ? 1 : 0}`);
+    write("sleep", "exit 0");
     if (opts.node !== false) write("node", "echo 22");
     write("curl", "exit 22");
     write("cosign", "exit 0");
@@ -376,6 +385,35 @@ describe("install.sh picks a method by what can actually be done", () => {
     const result = run(fakeEnv({ pull: "denied" }), ["--method", "docker"]);
     expect(result.status).not.toBe(0);
     expect(result.out).toContain("could not pull");
+  });
+
+  // docker run answers with a container id even when the program inside cannot
+  // start, for example an image for another CPU (REA-1013).
+  it("installs the release instead when the container it picked does not stay running", () => {
+    const result = run(fakeEnv({ pull: "ok", up: false }));
+    expect(result.dockerRan).toBe(true);
+    expect(result.out).toContain("the container did not stay running (exec /usr/local/bin/node: exec format error)");
+    expect(result.out).toContain("installing the release without Docker instead");
+    expect(result.out).not.toContain("done.");
+  });
+
+  it.each([
+    ["Docker was asked for", { up: false }, ["--method", "docker"]],
+    ["there is no systemd to fall back to", { up: false, systemd: false }, []],
+  ] as const)("stops with the container's own message when it does not stay running and %s", (_label, opts, args) => {
+    const result = run(fakeEnv({ pull: "ok", ...opts }), [...args]);
+    expect(result.status).not.toBe(0);
+    expect(result.out).toContain("the container started but did not stay running. Its last message: exec");
+    expect(result.out).toContain("docker logs realuptime-agent");
+    expect(result.out).not.toContain("done.");
+  });
+
+  it("says what to do on a machine with no usable Docker and no systemd", () => {
+    const result = run(fakeEnv({ pull: "denied", systemd: false }));
+    expect(result.status).not.toBe(0);
+    expect(result.out).toContain("this machine does not run systemd");
+    expect(result.out).toContain("install Docker, and run this again");
+    expect(result.out).not.toContain("missing required command");
   });
 
   it("on macOS it installs the release binary as a launchd daemon, never Docker", () => {
@@ -552,7 +590,8 @@ f="${dir}/release/$(echo "$url" | awk -F/ '{print $(NF-1)"/"$NF}')"
       writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
       chmodSync(join(bin, name), 0o755);
     };
-    write("docker", 'case "$1" in info) exit 0;; pull) exit 0;; rm) exit 0;; run) echo cid; exit 0;; esac; exit 0');
+    write("docker", 'case "$1" in info) exit 0;; pull) exit 0;; rm) exit 0;; run) echo cid; exit 0;; inspect) echo "true 0";; esac; exit 0');
+    write("sleep", "exit 0");
     write("node", "echo 22");
     write("uname", "echo Linux");
     const go = (version: string) => {
