@@ -104,12 +104,22 @@ export interface EgressCounts {
   refused: number;
   wouldRefuse: number;
   byRule: Record<string, number>;
+  /** Every target the guard evaluated, allowed or not: the denominator that
+   * makes a zero `wouldRefuse` mean something. A location that probed nothing
+   * also reports zero refusals, and only this tells the two apart. */
+  checked: number;
 }
 
 export class EgressReport {
   private counts = new Map<EgressRule, number>();
   private wouldRefuse = 0;
   private refused = 0;
+  private checked = 0;
+
+  /** Count one evaluated target, whatever the verdict. */
+  noteChecked(): void {
+    this.checked += 1;
+  }
 
   /** `host` is not stored: the per-occurrence log line the guard already wrote
    * carries the target, and a second copy here would only be the last one. */
@@ -124,10 +134,11 @@ export class EgressReport {
   drain(): EgressCounts {
     const byRule: Record<string, number> = {};
     for (const [rule, count] of this.counts) byRule[rule] = count;
-    const drained = { refused: this.refused, wouldRefuse: this.wouldRefuse, byRule };
+    const drained = { refused: this.refused, wouldRefuse: this.wouldRefuse, byRule, checked: this.checked };
     this.counts = new Map();
     this.refused = 0;
     this.wouldRefuse = 0;
+    this.checked = 0;
     return drained;
   }
 
@@ -140,6 +151,7 @@ export class EgressReport {
     }
     this.refused += counts.refused;
     this.wouldRefuse += counts.wouldRefuse;
+    this.checked += counts.checked;
   }
 }
 
@@ -181,6 +193,7 @@ export function createEgressGuard(
         ? { ...evaluated, enforced: true }
         : evaluated;
 
+    report.noteChecked();
     if (verdict.allow) {
       return { proceed: true, addresses: resolved };
     }

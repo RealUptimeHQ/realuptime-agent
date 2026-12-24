@@ -89,6 +89,8 @@ export interface EgressPollReport {
   refused: number;
   wouldRefuse: number;
   byRule: Record<string, number>;
+  /** Targets evaluated since the last poll, allowed or not. */
+  checked: number;
 }
 
 export interface AgentApi {

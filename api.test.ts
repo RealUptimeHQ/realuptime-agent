@@ -51,9 +51,9 @@ describe("ApiClient", () => {
       calls.push([String(url), init ?? {}]);
       return new Response(JSON.stringify({ checks: [], services: [], requestLogSnapshot: false }), { status: 200 });
     });
-    await client.poll({ mode: "report", refused: 0, wouldRefuse: 3, byRule: { public: 3 } });
+    await client.poll({ mode: "report", refused: 0, wouldRefuse: 3, byRule: { public: 3 }, checked: 40 });
     expect(JSON.parse(String(calls[0]![1].body))).toEqual({
-      egress: { mode: "report", refused: 0, wouldRefuse: 3, byRule: { public: 3 } },
+      egress: { mode: "report", refused: 0, wouldRefuse: 3, byRule: { public: 3 }, checked: 40 },
     });
   });
 

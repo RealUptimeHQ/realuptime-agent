@@ -139,8 +139,21 @@ describe("EgressReport", () => {
     const guard = createEgressGuard(REPORTING, report, lookupReturning({ a: ["8.8.8.8"], b: ["1.1.1.1"] }));
     await guard("a", 443);
     await guard("b", 443);
-    expect(report.drain()).toMatchObject({ wouldRefuse: 2, byRule: { public: 2 } });
-    expect(report.drain()).toMatchObject({ refused: 0, wouldRefuse: 0, byRule: {} });
+    expect(report.drain()).toMatchObject({ wouldRefuse: 2, byRule: { public: 2 }, checked: 2 });
+    expect(report.drain()).toMatchObject({ refused: 0, wouldRefuse: 0, byRule: {}, checked: 0 });
+  });
+
+  it("counts every evaluated target, allowed ones too, so a zero means something", async () => {
+    const report = new EgressReport();
+    const guard = createEgressGuard(
+      REPORTING,
+      report,
+      lookupReturning({ inside: ["10.0.0.5"], other: ["192.168.1.9"], outside: ["8.8.8.8"] }),
+    );
+    await guard("inside", 443);
+    await guard("other", 80);
+    await guard("outside", 443);
+    expect(report.drain()).toEqual({ refused: 0, wouldRefuse: 1, byRule: { public: 1 }, checked: 3 });
   });
 });
 
@@ -180,10 +193,13 @@ describe("EgressReport.restore (REA-1013)", () => {
   it("puts drained counts back so the next poll reports them", () => {
     const report = new EgressReport();
     report.record({ allow: false, enforced: false, rule: "public", detail: "93.184.216.34" });
+    report.noteChecked();
+    report.noteChecked();
     const first = report.drain();
     report.record({ allow: false, enforced: true, rule: "metadata", detail: "169.254.169.254" });
+    report.noteChecked();
     report.restore(first);
-    expect(report.drain()).toEqual({ refused: 1, wouldRefuse: 1, byRule: { public: 1, metadata: 1 } });
-    expect(report.drain()).toEqual({ refused: 0, wouldRefuse: 0, byRule: {} });
+    expect(report.drain()).toEqual({ refused: 1, wouldRefuse: 1, byRule: { public: 1, metadata: 1 }, checked: 3 });
+    expect(report.drain()).toEqual({ refused: 0, wouldRefuse: 0, byRule: {}, checked: 0 });
   });
 });

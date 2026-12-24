@@ -870,16 +870,19 @@ describe("AgentRuntime: egress counts on the poll (REA-1013)", () => {
     });
 
     report.record({ allow: false, enforced: false, rule: "public", detail: "x" });
+    report.noteChecked();
     api.pollError = new Error("network down");
     await runtime.tick();
-    expect(api.pollEgress[0]).toEqual({ mode: "report", refused: 0, wouldRefuse: 1, byRule: { public: 1 } });
+    expect(api.pollEgress[0]).toEqual({ mode: "report", refused: 0, wouldRefuse: 1, byRule: { public: 1 }, checked: 1 });
 
     // The failed poll's counts ride the next one, added to what came after.
     report.record({ allow: false, enforced: false, rule: "public", detail: "y" });
+    report.noteChecked();
+    report.noteChecked();
     api.pollError = null;
     now = 10 * 60_000;
     await runtime.tick();
-    expect(api.pollEgress[1]).toEqual({ mode: "report", refused: 0, wouldRefuse: 2, byRule: { public: 2 } });
+    expect(api.pollEgress[1]).toEqual({ mode: "report", refused: 0, wouldRefuse: 2, byRule: { public: 2 }, checked: 3 });
   });
 
   it("sends nothing extra when no egress mode is configured", async () => {
