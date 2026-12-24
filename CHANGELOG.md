@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 (2026-12-24)
+
+
+### Features
+
+* **egress:** the poll carries how many targets the guard checked (REA-1013)
+
 ## 0.6.0 (2026-12-22)
 
 
