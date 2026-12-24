@@ -2,7 +2,7 @@
 # Builds the agent's release artifacts from a clean checkout (REA-181).
 # Packaging only: nothing here publishes. The lead attaches the output to a
 # GitHub release tagged `agent-<version>` by hand, the same operational shape
-# the official Docker image build documents.
+# the Docker image has.
 #
 #   agent/packaging/build-release.sh [--sign]
 #

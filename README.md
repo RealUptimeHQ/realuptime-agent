@@ -76,9 +76,10 @@ cosign 3 first if you want the guarantee before the agent ever starts, or
 install with `--method systemd`, whose release signature is always
 checked.
 
-Images are published as `latest` and as the exact git commit SHA that built
-them (by the release pipeline), so pin the SHA tag instead of
-`latest` if you want a specific build to stay fixed under you.
+Images are published for Linux on Intel/AMD and ARM, as `latest`, as the
+agent's version and as the exact git commit SHA that built them, so pin the
+version or the SHA tag instead of `latest` if you want a specific build to
+stay fixed under you.
 
 Docker Compose:
 
