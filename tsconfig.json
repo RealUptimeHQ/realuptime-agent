@@ -11,6 +11,9 @@
     "moduleResolution": "NodeNext",
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": true,
+    // agent-go's tests run this source with plain node, which only strips
+    // types: no enums, namespaces or constructor parameter properties.
+    "erasableSyntaxOnly": true,
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,

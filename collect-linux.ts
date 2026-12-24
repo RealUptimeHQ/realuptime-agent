@@ -55,13 +55,15 @@ export class LinuxCollector {
   private rootsCache: { proc: string; sys: string; run: string; fs: string } | null = null;
   private readonly injectedDocker: DockerEngineClient | undefined;
   private dockerCache: DockerEngineClient | null = null;
+  private readonly warn: (key: string, message: string) => void;
 
   constructor(
     platform: HostPlatform,
-    private readonly warn: (key: string, message: string) => void,
+    warn: (key: string, message: string) => void,
     docker?: DockerEngineClient,
   ) {
     this.platform = platform;
+    this.warn = warn;
     this.injectedDocker = docker;
   }
 

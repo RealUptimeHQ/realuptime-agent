@@ -123,11 +123,16 @@ export class WindowsCollector {
   private processCpuBaseline = new Map<number, number>();
   private lastSampleAt: number | null = null;
   private osVersionCache: string | null = null;
+  private readonly platform: HostPlatform;
+  private readonly warn: (key: string, message: string) => void;
 
   constructor(
-    private readonly platform: HostPlatform,
-    private readonly warn: (key: string, message: string) => void,
-  ) {}
+    platform: HostPlatform,
+    warn: (key: string, message: string) => void,
+  ) {
+    this.platform = platform;
+    this.warn = warn;
+  }
 
   available(): boolean {
     return true;

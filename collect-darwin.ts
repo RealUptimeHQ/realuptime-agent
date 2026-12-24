@@ -44,11 +44,16 @@ export class DarwinCollector {
   private cpuBaseline: CpuTimes[] | null = null;
   private netBaseline: { counters: InterfaceCounters[]; at: number } | null = null;
   private productVersion: string | null | undefined;
+  private readonly platform: HostPlatform;
+  private readonly warn: (key: string, message: string) => void;
 
   constructor(
-    private readonly platform: HostPlatform,
-    private readonly warn: (key: string, message: string) => void,
-  ) {}
+    platform: HostPlatform,
+    warn: (key: string, message: string) => void,
+  ) {
+    this.platform = platform;
+    this.warn = warn;
+  }
 
   available(): boolean {
     return true;

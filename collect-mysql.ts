@@ -243,11 +243,16 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): P
  * packet exchanged (in either direction) until the command completes. */
 class MysqlConnection {
   private seq = 0;
+  private readonly socket: net.Socket;
+  private readonly reader: MysqlPacketReader;
 
   constructor(
-    private readonly socket: net.Socket,
-    private readonly reader: MysqlPacketReader,
-  ) {}
+    socket: net.Socket,
+    reader: MysqlPacketReader,
+  ) {
+    this.socket = socket;
+    this.reader = reader;
+  }
 
   async readPacket(): Promise<Buffer> {
     const { seq, payload } = await this.reader.next();

@@ -140,14 +140,25 @@ export type WarnFn = (key: string, message: string) => void;
  *  them (platform.ts refuses the exec either way). */
 export class LogSnapshotCollector implements LogSnapshotSource {
   private requested = false;
+  private readonly platform: Pick<HostPlatform, "os" | "exec">;
+  private readonly units: readonly string[];
+  private readonly dockerEnabled: boolean;
+  private readonly lines: number;
+  private readonly warn: WarnFn;
 
   constructor(
-    private readonly platform: Pick<HostPlatform, "os" | "exec">,
-    private readonly units: readonly string[],
-    private readonly dockerEnabled: boolean,
-    private readonly lines: number,
-    private readonly warn: WarnFn,
-  ) {}
+    platform: Pick<HostPlatform, "os" | "exec">,
+    units: readonly string[],
+    dockerEnabled: boolean,
+    lines: number,
+    warn: WarnFn,
+  ) {
+    this.platform = platform;
+    this.units = units;
+    this.dockerEnabled = dockerEnabled;
+    this.lines = lines;
+    this.warn = warn;
+  }
 
   requestSnapshot(): void {
     this.requested = true;
