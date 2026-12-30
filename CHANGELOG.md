@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.3 (2026-12-30)
+
+
+### Bug Fixes
+
+* **agent:** hide Microsoft Teams workflow links like the server does
+* **agent:** running the installer again starts the new version (ENG-218)
+
 ## 0.7.2 (2026-12-30)
 
 

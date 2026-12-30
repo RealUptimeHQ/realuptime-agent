@@ -979,6 +979,9 @@ const ADDRESS_HEADS = [
   String.raw`discord(?:app)?\.com{P}{S}api{S}(?:v\d{1,2}{S})?(?:webhooks|interactions){S}`,
   String.raw`webhook\.office(?:365)?\.com{P}{S}(?:webhook(?:b\d)?{S})?`,
   String.raw`office(?:365)?\.com{P}{S}webhook(?:b\d)?{S}`,
+  String.raw`powerplatform\.(?:com|microsoft\.us|partner\.microsoftonline\.cn){P}{S}`,
+  String.raw`appsplatform\.us{P}{S}`,
+  String.raw`logic\.azure\.(?:com|us|cn){P}{S}`,
   String.raw`chat\.googleapis\.com{P}{S}v\d{S}spaces{S}`,
   String.raw`firehydrant\.com{P}{S}v\d{S}process{S}`,
   String.raw`ntfy\.sh{P}{S}`,
@@ -1004,11 +1007,12 @@ const PAGER_NAME = /(?:routing|integration)[_ .-]?key$/i;
 const ENCODED_PAIR = new RegExp(`(?:${ENCODED_EQUALS})${ANY_QUOTE}?|${ENCODED_QUOTE}(?:${ENCODED_COLON})${ANY_BLANK}${ENCODED_QUOTE}`, "gi");
 const PAIR_QUOTE = new RegExp(`${ANY_QUOTE}$`, "i");
 const CODE_PARAMETER = new RegExp(`${QUERY_START}(?:code|grant)=`, "gi");
+const ESCAPED_PAIR = /(?:%(?:25){0,8}(?:3f|26|23)|\\{1,16}u00(?:3f|26|23))([\w.[\]-]{1,64})=/gi;
 const ENCODED_SIGN =
   /(?:%((?:25){0,8})([0-9a-f]{2})|\\{1,16}(?:u([0-9a-f]{4})|(\/))|&#x([0-9a-f]{1,6});|&#([0-9]{1,7});|&(amp|lt|gt|quot|apos|sol|colon|equals);)/iy;
 const PLACEHOLDER = /(?:\[[a-z]{2,10}\]|<[a-z]{1,10}>)/y;
 const ROUTE_WORD = /^[a-z]{1,12}(?:-[a-z]{1,12}){0,3}(?:[/?"\t\n\f\r ]|$)/;
-const ADDRESS_WORDS = /hook|discord|services|office|googleapis|firehydrant|ntfy|push|windows|telegram|routing|integration/i;
+const ADDRESS_WORDS = /hook|discord|services|office|powerplatform|appsplatform|logic\.azure|googleapis|firehydrant|ntfy|push|windows|telegram|routing|integration/i;
 const VALUE_STOPS = "\"'`<>(){}[],;|\\^";
 const QUOTE_STOPS = "\"'\\";
 const SENTENCE_MARKS = ".:!?*";
@@ -1172,8 +1176,12 @@ function hideKnownPairs(text: string, by: string, isSecret: (name: string) => bo
     if (!name || (!isSecret(name) && !(/^(?:code|grant)$/i.test(name) && isCodeAt(text, from, level)))) return from;
     return secretEnd(text, from, level, { isParameter: true, isQuoted: PAIR_QUOTE.test(part[0]) });
   });
-  return hideBehind(hidden, by, CODE_PARAMETER, (part, from) => {
+  const paired = hideBehind(hidden, by, ESCAPED_PAIR, (part, from) => {
+    const [head, name] = part;
+    return isSecret(name!) ? secretEnd(hidden, from, levelOf(head), { isParameter: true }) : from;
+  });
+  return hideBehind(paired, by, CODE_PARAMETER, (part, from) => {
     const level = levelOf(part[0]);
-    return isCodeAt(hidden, from, level) ? secretEnd(hidden, from, level, { isParameter: true }) : from;
+    return isCodeAt(paired, from, level) ? secretEnd(paired, from, level, { isParameter: true }) : from;
   });
 }

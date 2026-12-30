@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  renameSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -435,6 +436,273 @@ describe("install.sh picks a method by what can actually be done", () => {
     const result = run(fakeEnv({ pull: "ok", os: "Darwin" }));
     expect(result.dockerRan).toBe(false);
     expect(result.out).toContain("installing the release binary as a launchd daemon");
+  });
+});
+
+describe("install.sh on a machine that already runs the agent (ENG-218)", () => {
+  function fakeMachine() {
+    const dir = mkdtempSync(join(tmpdir(), "agent-reinstall-"));
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const write = (name: string, body: string) => {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    };
+    const script = join(dir, "install.sh");
+    writeFileSync(
+      script,
+      readFileSync(join(HERE, "install", "install.sh"), "utf8")
+        .replaceAll('"/opt/realuptime-agent', `"${dir}/opt/realuptime-agent`)
+        .replace('"/etc/realuptime-agent"', `"${dir}/etc/realuptime-agent"`)
+        .replace('"/etc/systemd/system/', `"${dir}/units/`),
+    );
+    write("sleep", "exit 0");
+    write("uname", 'case "$1" in -m) echo x86_64;; *) echo Linux;; esac');
+    const run = (args: string[]) => {
+      const result = spawnSync("sh", [script, "--token", "rua_new", ...args], {
+        encoding: "utf8",
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, REALUPTIME_RELEASE_PUBKEY: join(dir, "key.pub") },
+      });
+      return { out: result.stdout + result.stderr, status: result.status };
+    };
+    return { dir, write, run };
+  }
+
+  describe("with systemd", () => {
+    function machine(opts: { newRuns: boolean; cutOffBefore?: "copying" | "checking"; closedFolder?: boolean }) {
+      const { dir, write, run } = fakeMachine();
+      const program = join(dir, "opt", "realuptime-agent", "bin", "realuptime-agent");
+      const envFile = join(dir, "etc", "realuptime-agent", "env");
+      const running = join(dir, "running");
+      for (const path of [program, envFile, join(dir, "units", "x")]) mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(program, "old program");
+      writeFileSync(running, "old program");
+      writeFileSync(join(dir, "units", "realuptime-agent.service"), "old unit");
+      writeFileSync(
+        envFile,
+        "REALUPTIME_TOKEN=rua_old\nREALUPTIME_URL=https://own.example\nREALUPTIME_CLUSTER=old\n# note\nREALUPTIME_SECRET_X=a=b c\n",
+      );
+      if (opts.cutOffBefore) {
+        const old = join(dir, "opt", "realuptime-agent.previous");
+        mkdirSync(join(old, "program", "bin"), { recursive: true });
+        writeFileSync(join(old, "program", "bin", "realuptime-agent"), "old program");
+        writeFileSync(join(old, "unit"), "old unit");
+        writeFileSync(join(old, "env"), "REALUPTIME_TOKEN=rua_old\n");
+        writeFileSync(program, opts.cutOffBefore === "copying" ? "half a program" : "newer program");
+        if (opts.cutOffBefore === "checking") {
+          writeFileSync(join(old, "started"), "");
+          writeFileSync(running, "newer program");
+        }
+      }
+      const artifact = "realuptime-agent-go-9.9.9-linux-x64";
+      const body = opts.newRuns ? "new program" : "broken program";
+      const sum = createHash("sha256").update(body).digest("hex");
+      write(
+        "curl",
+        `case "$4" in *SHA256SUMS) echo "${sum}  ${artifact}" > "$3";; *) printf '%s' '${body}' > "$3";; esac`,
+      );
+      write("openssl", "exit 0");
+      write("id", 'case "$1" in -u) echo 1000;; *) exit 0;; esac');
+      const envDir = dirname(envFile);
+      write(
+        "sudo",
+        opts.closedFolder
+          ? `mv "${envDir}.closed" "${envDir}"; "$@"; code=$?; mv "${envDir}" "${envDir}.closed"; exit $code`
+          : 'exec "$@"',
+      );
+      if (opts.closedFolder) renameSync(envDir, `${envDir}.closed`);
+      write("chown", "exit 0");
+      write("journalctl", 'echo "its last words"');
+      write("install", 'eval "to=\\${$#}"; while [ $# -gt 2 ]; do shift; done; cp "$1" "$to"');
+      write(
+        "systemctl",
+        `case "$1" in is-active) [ -s "${running}" ] && ! grep -q broken "${running}";; restart) cp "${program}" "${running}";; esac`,
+      );
+      const read = (path: string) => readFileSync(path, "utf8");
+      return {
+        run: () => run(["--method", "systemd", "--build", "go", "--version", "9.9.9", "--cluster", "new"]),
+        running: () => read(running),
+        program: () => read(program),
+        env: () => read(opts.closedFolder ? join(`${envDir}.closed`, "env") : envFile),
+        unit: () => read(join(dir, "units", "realuptime-agent.service")),
+        leftOver: () => existsSync(join(dir, "opt", "realuptime-agent.previous")),
+      };
+    }
+
+    it("runs the new program, says its version, and keeps the customer's settings", () => {
+      const m = machine({ newRuns: true });
+      const result = m.run();
+      expect(result.out).toContain("done. Agent 9.9.9 is running");
+      expect(result.status).toBe(0);
+      expect(m.running()).toBe("new program");
+      expect(m.env()).toBe(
+        "REALUPTIME_TOKEN=rua_new\nREALUPTIME_CLUSTER=new\nREALUPTIME_URL=https://own.example\n# note\nREALUPTIME_SECRET_X=a=b c\n",
+      );
+      expect(m.leftOver()).toBe(false);
+    });
+
+    it("puts the previous agent back when the new one does not stay running", () => {
+      const m = machine({ newRuns: false });
+      const result = m.run();
+      expect(result.status).not.toBe(0);
+      expect(result.out).toContain("agent 9.9.9 did not stay running. Its last message: its last words");
+      expect(result.out).toContain("the previous agent is running again");
+      expect(result.out).not.toContain("done.");
+      expect(m.running()).toBe("old program");
+      expect(m.program()).toBe("old program");
+      expect(m.env()).toContain("REALUPTIME_TOKEN=rua_old");
+      expect(m.unit()).toBe("old unit");
+      expect(m.leftOver()).toBe(false);
+    });
+
+    it("keeps the settings in a folder that only root can read", () => {
+      const m = machine({ newRuns: true, closedFolder: true });
+      expect(m.run().status).toBe(0);
+      expect(m.env()).toContain("REALUPTIME_URL=https://own.example\n");
+    });
+
+    it("goes back to the agent that an earlier, cut off run had set aside", () => {
+      const m = machine({ newRuns: false, cutOffBefore: "copying" });
+      const result = m.run();
+      expect(result.status).not.toBe(0);
+      expect(result.out).toContain("the previous agent is running again");
+      expect(m.program()).toBe("old program");
+      expect(m.running()).toBe("old program");
+    });
+
+    it("goes back to the newest agent that ran when an earlier run was cut off after its start", () => {
+      const m = machine({ newRuns: false, cutOffBefore: "checking" });
+      expect(m.run().out).toContain("the previous agent is running again");
+      expect(m.running()).toBe("newer program");
+      expect(m.env()).toContain("REALUPTIME_URL=https://own.example\n");
+    });
+  });
+
+  describe("with Docker", () => {
+    function machine(opts: {
+      newRuns: boolean;
+      pull?: boolean;
+      cutOff?: boolean;
+      cutOffBefore?: "stopped" | "checking";
+      signed?: boolean;
+      interruptions?: number;
+    }) {
+      const { dir, write, run } = fakeMachine();
+      const box = join(dir, "containers");
+      mkdirSync(box);
+      if (opts.cutOffBefore) writeFileSync(join(box, "realuptime-agent-previous"), "old stopped");
+      if (opts.cutOffBefore === "checking") writeFileSync(join(box, "realuptime-agent"), "newer restarted");
+      if (!opts.cutOffBefore) writeFileSync(join(box, "realuptime-agent"), "old");
+      const log = join(dir, "log");
+      write("awk", `[ "$LC_ALL" = C ] && exec /usr/bin/awk "$@"; /usr/bin/awk "$@" | sed '/--cpus/s/[.]/,/'`);
+      write("cosign", opts.signed === false ? "echo 'GitVersion: v3.0.0'; exit 1" : "exit 0");
+      write(
+        "docker",
+        `echo "$*" >> "${log}"; for last; do :; done
+case "$1" in
+  pull) ${opts.pull === false ? "echo offline >&2; exit 1" : "exit 0"};;
+  stop) ${opts.cutOff ? "kill -TERM $PPID" : `echo "$(cat "${box}/$last") stopped" > "${box}/$last"`};;
+  start) [ "$last" = realuptime-agent ] || grep -q "$last" "${box}/realuptime-agent" && sed -i 's/ stopped//' "${box}/realuptime-agent";;
+  rm) rm -f "${box}/$last";;
+  rename)
+    if [ "$3" = realuptime-agent ] && [ "$(cat "${dir}/tries" 2>/dev/null | wc -l)" -lt ${opts.interruptions ?? 0} ]; then
+      echo >> "${dir}/tries"; kill -INT $PPID; exit 130
+    fi
+    [ -e "${box}/$2" ] && mv "${box}/$2" "${box}/$3";;
+  run) echo ${opts.newRuns ? "new" : "broken"} > "${box}/realuptime-agent"; while [ $# -gt 0 ]; do [ "$1" = --env-file ] && cp "$2" "${dir}/env"; shift; done;;
+  logs) echo "its last words";;
+  inspect)
+    case "$*" in
+      *Config.Env*old-image) echo PATH=/bin;;
+      *Config.Env*) printf 'REALUPTIME_TOKEN=rua_old\nPATH=/bin\nREALUPTIME_URL=https://own.example\n';;
+      *Memory*) echo "536870912 1073741824 0 500000000 0 100";;
+      *Binds*) printf '/:/host:ro\n/etc/my secrets:/secrets:ro\n';;
+      *.Image*) echo old-image;;
+      *Restarting*) [ -e "${box}/$last" ] && ! grep -q stopped "${box}/$last" && echo "true false";;
+      *.Id*) sed 's/ .*//' "${box}/$last";;
+      *"-f {{.RestartCount}}"*) echo 0;;
+      *RestartCount*) grep -q 'broken\\|restarted' "${box}/$last" && echo "true 1" || echo "true 0";;
+      *image.version*) echo 9.9.9;;
+      *) [ -e "${box}/$last" ];;
+    esac;;
+esac`,
+      );
+      return {
+        run: () => run(["--method", "docker"]),
+        log: () => readFileSync(log, "utf8"),
+        env: () => readFileSync(join(dir, "env"), "utf8"),
+        containers: () => readdirSync(box).map((name) => `${name}: ${readFileSync(join(box, name), "utf8").trim()}`),
+      };
+    }
+
+    it("pulls the image, says the version, and keeps the customer's variables and mounts", () => {
+      const m = machine({ newRuns: true });
+      const result = m.run();
+      expect(result.out).toContain("done. Agent 9.9.9 is running as container");
+      expect(result.status).toBe(0);
+      expect(m.log()).toContain("pull ghcr.io/realuptimehq/agent:latest");
+      expect(m.log()).toContain(
+        "-v /etc/my secrets:/secrets:ro --memory=536870912 --memory-swap=1073741824 --cpus=0.500000000 --pids-limit=100 ghcr.io/realuptimehq/agent:latest",
+      );
+      expect(m.log().match(/ -v \/:\/host:ro /g)).toHaveLength(1);
+      expect(m.env()).toBe("REALUPTIME_TOKEN=rua_new\nREALUPTIME_URL=https://own.example\n");
+      expect(m.containers()).toEqual(["realuptime-agent: new"]);
+    });
+
+    it("puts the previous container back when the new one does not stay running", () => {
+      const m = machine({ newRuns: false });
+      const result = m.run();
+      expect(result.status).not.toBe(0);
+      expect(result.out).toContain("the new container did not stay running. Its last message: its last words");
+      expect(result.out).toContain("the previous agent is running again");
+      expect(m.containers()).toEqual(["realuptime-agent: old"]);
+    });
+
+    it("keeps the previous container when it is cut off while that one still stops", () => {
+      const m = machine({ newRuns: true, cutOff: true });
+      const result = m.run();
+      expect(result.status).not.toBe(0);
+      expect(result.out).toContain("the previous agent is running again");
+      expect(m.containers()).toEqual(["realuptime-agent: old"]);
+    });
+
+    it("still goes back when it is interrupted again on the way back", () => {
+      const m = machine({ newRuns: false, interruptions: 3 });
+      const result = m.run();
+      expect(result.status).not.toBe(0);
+      expect(result.out).toContain("the previous agent is running again");
+      expect(m.containers()).toEqual(["realuptime-agent: old"]);
+    });
+
+    it("says so when it cannot pull and uses the image on the machine", () => {
+      const result = machine({ newRuns: true, pull: false }).run();
+      expect(result.out).toContain("(offline)");
+      expect(result.out).toContain("on this machine, which may be older");
+      expect(result.status).toBe(0);
+    });
+
+    it("promises no local copy when its signature cannot be checked, and leaves the agent alone", () => {
+      const m = machine({ newRuns: true, pull: false, signed: false });
+      const result = m.run();
+      expect(result.status).not.toBe(0);
+      expect(result.out).toContain("(offline)");
+      expect(result.out).not.toContain("using the copy");
+      expect(m.containers()).toEqual(["realuptime-agent: old"]);
+    });
+
+    it("goes back to the container that an earlier, cut off run had set aside", () => {
+      const m = machine({ newRuns: false, cutOffBefore: "stopped" });
+      const result = m.run();
+      expect(result.status).not.toBe(0);
+      expect(result.out).toContain("the previous agent is running again");
+      expect(m.containers()).toEqual(["realuptime-agent: old"]);
+    });
+
+    it("keeps the newest container that runs, even when Docker once restarted it", () => {
+      const m = machine({ newRuns: false, cutOffBefore: "checking" });
+      m.run();
+      expect(m.containers()).toEqual(["realuptime-agent: newer restarted"]);
+    });
   });
 });
 

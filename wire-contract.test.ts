@@ -701,6 +701,7 @@ describe("address-mask duplicate", () => {
       "Authorization: Basic UExBTlRFRDpQTEFOVEVEMTIzNA==",
       "https://hooks.slack.com/services/T0/B0/abcdefghijklmnopPLANTED",
       "https://discord.com/api/webhooks/123456789012345678/PLANTEDabcdefghijklmnopqrstuvwxyz",
+      "https://prod-12.westus.logic.azure.com/workflows/4f1c/triggers/manual/paths/invoke?api-version=1&sig=PLANTED",
     ];
     for (const secret of secrets) {
       expect(server(secret), secret).not.toBe(secret);

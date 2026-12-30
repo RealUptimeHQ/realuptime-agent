@@ -80,7 +80,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: agent
-          image: ghcr.io/realuptimehq/agent:0.7.2@sha256:f5b2e15183a80de276e7a39855fe7ef98f953952373dba25c70feba5fe429104
+          image: ghcr.io/realuptimehq/agent:0.7.3@sha256:73fdcf9c5b3b9de74513e8fac2c18a92cf4c5ba12f509de7b47f29291e2a3322
           imagePullPolicy: IfNotPresent
           env:
             - name: NODE_NAME

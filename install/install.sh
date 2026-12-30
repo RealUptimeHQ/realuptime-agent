@@ -16,7 +16,6 @@
 # `sha256sum install.sh`), so a change here without regenerating that
 # checksum fails the suite rather than shipping a script whose published
 # hash no longer matches what `curl | sh` actually fetches.
-INSTALLER_SCRIPT_VERSION="9"
 #
 # What it does, in order, and nothing else:
 #   1. Picks a method by what can actually be done on this host. On macOS
@@ -52,11 +51,12 @@ INSTALLER_SCRIPT_VERSION="9"
 #      user, writes the token to /etc/realuptime-agent/env (root:root 0600),
 #      installs and starts a hardened systemd unit.
 #
-# It never opens a port, never writes anywhere but the three paths above, and
+# It never opens a port, never writes anywhere but the paths named here, and
 # the token is passed to the agent as an environment variable from a root-only
 # file, never on a command line where `ps` could read it.
 #
-# Re-running is safe: it upgrades in place and restarts the service.
+# Re-running is safe: it upgrades in place and restarts the service. While it
+# does, the previous agent is kept in /opt/realuptime-agent.previous (root only).
 #
 # Flags:
 #   --token TOKEN        the rua_... agent token (required, or REALUPTIME_TOKEN)
@@ -77,6 +77,7 @@ INSTALLER_SCRIPT_VERSION="9"
 # The source of truth for this file is apps/agent/install/install.sh in the
 # repository; apps/web/public/agent/install.sh is a byte-identical copy served
 # by the website, pinned by apps/agent/install.test.ts.
+INSTALLER_SCRIPT_VERSION="10"
 
 set -eu
 
@@ -102,6 +103,8 @@ ENV_DIR="/etc/realuptime-agent"
 ENV_FILE="$ENV_DIR/env"
 UNIT_FILE="/etc/systemd/system/realuptime-agent.service"
 SERVICE_USER="realuptime-agent"
+OLD_DIR="/opt/realuptime-agent.previous"
+OLD_CONTAINER="realuptime-agent-previous"
 # macOS: the same release under the paths macOS expects for a local daemon.
 MAC_INSTALL_DIR="/usr/local/lib/realuptime-agent"
 MAC_ENV_DIR="/usr/local/etc/realuptime-agent"
@@ -155,7 +158,7 @@ uninstall_systemd() {
   as_root systemctl disable --now realuptime-agent.service 2>/dev/null || true
   as_root rm -f "$UNIT_FILE"
   as_root systemctl daemon-reload
-  as_root rm -rf "$INSTALL_DIR" "$ENV_DIR"
+  as_root rm -rf "$INSTALL_DIR" "$ENV_DIR" "$OLD_DIR"
   say "removed the systemd install; the service user $SERVICE_USER was left in place"
 }
 
@@ -257,6 +260,13 @@ env_lines() {
   return 0
 }
 
+keep_settings() {
+  kept="$(awk -F= 'NR == FNR { ours[$1] = 1; next }
+    { name = $1; gsub(/[ \t]/, "", name) }
+    name != "" && name != "REALUPTIME_TOKEN_FILE" && !(name in ours)' "$1" -)"
+  [ -z "$kept" ] || printf '%s\n' "$kept" >> "$1"
+}
+
 # Writes the release key into directory $1 and prints its path.
 release_pubkey() {
   if [ -n "${REALUPTIME_RELEASE_PUBKEY:-}" ]; then
@@ -300,21 +310,89 @@ systemd_ok() {
 # cannot run, so a restart is a failure as much as a stop. Leaves the last
 # line the container wrote in container_why.
 container_stays_up() {
+  healthy="${1:-true 0}"
   for _ in 1 2 3 4 5; do
     sleep 1
-    [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' realuptime-agent 2>/dev/null)" = "true 0" ] && continue
+    [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' realuptime-agent 2>/dev/null)" = "$healthy" ] && continue
     container_why="$(docker logs --tail 1 realuptime-agent 2>&1 | head -n 1)"
     return 1
   done
 }
 
+old_container_is_back() {
+  if docker inspect "$OLD_CONTAINER" >/dev/null 2>&1; then
+    docker rm -f realuptime-agent >/dev/null 2>&1
+    docker rename "$OLD_CONTAINER" realuptime-agent >/dev/null 2>&1
+  fi
+  docker start "$old_id" >/dev/null 2>&1 \
+    && [ "$(docker inspect -f '{{.Id}}' realuptime-agent 2>/dev/null)" = "$old_id" ] \
+    && container_stays_up "true $(docker inspect -f '{{.RestartCount}}' realuptime-agent 2>/dev/null)"
+}
+
+restore_container() {
+  trap '' HUP INT TERM
+  set +e
+  for _ in 1 2 3 4 5; do
+    if old_container_is_back; then
+      say "the previous agent is running again" >&2
+      return
+    fi
+    sleep 1
+  done
+  say "the previous agent could not be started again: NO AGENT IS RUNNING on this machine" >&2
+}
+
 install_docker() {
   say "installing with Docker ($IMAGE)"
+  local_copy=0
+  if [ "$METHOD_CHOSEN_BY_US" = 0 ] && ! image_pullable; then
+    say "could not pull $IMAGE (${pull_why:-no reason given})"
+    if docker image inspect "$IMAGE" >/dev/null 2>&1; then local_copy=1; fi
+  fi
   verify_image "$IMAGE"
-  docker rm -f realuptime-agent >/dev/null 2>&1 || true
+  [ "$local_copy" = 0 ] || say "using the copy of $IMAGE on this machine, which may be older"
+  if docker inspect "$OLD_CONTAINER" >/dev/null 2>&1; then
+    if [ "$(docker inspect -f '{{.State.Running}} {{.State.Restarting}}' realuptime-agent 2>/dev/null)" = "true false" ] \
+      && container_stays_up "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' realuptime-agent)"; then
+      docker rm -f "$OLD_CONTAINER" >/dev/null
+    else
+      say "an earlier install was cut off; starting the agent it had set aside"
+      docker rm -f realuptime-agent >/dev/null 2>&1 || true
+      docker rename "$OLD_CONTAINER" realuptime-agent
+      docker start realuptime-agent >/dev/null 2>&1 || true
+    fi
+  fi
   # The token travels in an env file handed to docker, never in argv.
   tmp="$(mktemp)"
   env_lines > "$tmp"
+  set --
+  if old_image="$(docker inspect -f '{{.Image}}' realuptime-agent 2>/dev/null)"; then
+    image_env="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$old_image" 2>/dev/null || true)"
+    old_binds="$(docker inspect -f '{{range .HostConfig.Binds}}{{println .}}{{end}}' realuptime-agent)"
+    docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' realuptime-agent | grep -vxF -e "$image_env" | keep_settings "$tmp"
+    while IFS= read -r bind; do
+      case "$bind" in ''|*:/host|*:/host:*) ;; *) set -- "$@" -v "$bind" ;; esac
+    done <<BINDS
+$old_binds
+BINDS
+    old_limits="$(docker inspect -f '{{with .HostConfig}}{{.Memory}} {{.MemorySwap}} {{.MemoryReservation}} {{.NanoCpus}} {{.CpuShares}} {{.PidsLimit}}{{end}}' realuptime-agent 2>/dev/null || true)"
+    for limit in $(printf '%s\n' "$old_limits" | LC_ALL=C awk '
+      BEGIN { split("memory memory-swap memory-reservation cpus cpu-shares pids-limit", flag, " ") }
+      { for (i = 1; i <= NF; i++) if ($i ~ /^-?[0-9]+$/ && $i != 0) print "--" flag[i] "=" (i == 4 ? sprintf("%.9f", $i / 1e9) : $i) }'); do
+      set -- "$@" "$limit"
+    done
+  fi
+  had_agent=0
+  if [ "$(docker inspect -f '{{.State.Running}} {{.State.Restarting}}' realuptime-agent 2>/dev/null)" = "true false" ]; then
+    had_agent=1
+    old_id="$(docker inspect -f '{{.Id}}' realuptime-agent)"
+    trap restore_container EXIT
+    trap 'exit 1' HUP INT TERM
+    docker stop realuptime-agent >/dev/null
+    docker rename realuptime-agent "$OLD_CONTAINER"
+  else
+    docker rm -f realuptime-agent >/dev/null 2>&1 || true
+  fi
   # `docker run` implicitly pulls when the image is not already local, so a
   # registry that denies the pull (no read access for this host, or a stale
   # `docker login`) surfaces here as a bare docker error unless it is
@@ -337,7 +415,7 @@ install_docker() {
   # boundary the Kubernetes DaemonSet sets. The image already runs as the
   # unprivileged `node` user and writes nothing, so these cost the agent
   # nothing and leave a compromised process no capability to regain.
-  if run_out="$(docker run -d --name realuptime-agent --restart unless-stopped --network host --pid host -v /:/host:ro --cap-drop ALL --security-opt no-new-privileges:true --read-only --env-file "$tmp" "$IMAGE" 2>&1)"; then
+  if run_out="$(docker run -d --name realuptime-agent --restart unless-stopped --network host --pid host -v /:/host:ro --cap-drop ALL --security-opt no-new-privileges:true --read-only --env-file "$tmp" "$@" "$IMAGE" 2>&1)"; then
     rm -f "$tmp"
   else
     rm -f "$tmp"
@@ -346,7 +424,7 @@ install_docker() {
         # Docker was our pick, not the customer's, and the host can run the
         # agent without it: install that way instead of stopping (REA-841).
         # A customer who asked for --method docker still gets the error.
-        if [ "$METHOD_CHOSEN_BY_US" = 1 ] && node_ok; then
+        if [ "$METHOD_CHOSEN_BY_US" = 1 ] && [ "$had_agent" = 0 ] && node_ok; then
           say "could not pull $IMAGE (the registry denied it); installing as a systemd service instead"
           install_systemd
           return
@@ -357,15 +435,21 @@ install_docker() {
   fi
   if ! container_stays_up; then
     # Docker was our pick, and the signed release runs without it.
-    if [ "$METHOD_CHOSEN_BY_US" = 1 ] && systemd_ok; then
+    if [ "$METHOD_CHOSEN_BY_US" = 1 ] && [ "$had_agent" = 0 ] && systemd_ok; then
       say "the container did not stay running (${container_why:-it wrote no message}); installing the release without Docker instead"
       docker rm -f realuptime-agent >/dev/null 2>&1 || true
       install_systemd
       return
     fi
+    [ "$had_agent" = 0 ] || die "the new container did not stay running. Its last message: ${container_why:-none}"
     die "the container started but did not stay running. Its last message: ${container_why:-none}. See all of them with: docker logs realuptime-agent"
   fi
-  say "done. The agent is running as container 'realuptime-agent'; it appears in the dashboard within a minute."
+  if [ "$had_agent" = 1 ]; then
+    trap - EXIT HUP INT TERM
+    docker rm -f "$OLD_CONTAINER" >/dev/null 2>&1 || true
+  fi
+  running="$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' realuptime-agent 2>/dev/null || true)"
+  say "done. Agent ${running:-of unknown version} is running as container 'realuptime-agent'; it appears in the dashboard within a minute."
 }
 
 # SHA256 of a file: sha256sum where it exists (Linux), shasum -a 256 otherwise
@@ -420,6 +504,31 @@ binary_arch() {
   esac
 }
 
+service_stays_up() {
+  for _ in 1 2 3 4 5; do
+    sleep 1
+    systemctl is-active --quiet realuptime-agent.service || return 1
+  done
+}
+
+restore_systemd() {
+  trap '' HUP INT TERM
+  set +e
+  if as_root test -f "$OLD_DIR/unit"; then
+    as_root rm -rf "$INSTALL_DIR"
+    as_root cp -a "$OLD_DIR/program" "$INSTALL_DIR"
+    as_root cp -a "$OLD_DIR/env" "$ENV_FILE"
+    as_root cp -a "$OLD_DIR/unit" "$UNIT_FILE"
+    as_root systemctl daemon-reload
+  fi
+  if as_root systemctl restart realuptime-agent.service && service_stays_up; then
+    as_root rm -rf "$OLD_DIR"
+    say "the previous agent is running again" >&2
+  else
+    say "the previous agent could not be started again: NO AGENT IS RUNNING on this machine. Its files are in $OLD_DIR" >&2
+  fi
+}
+
 install_systemd() {
   systemd_ok || die "this machine does not run systemd, so the agent cannot be installed as a service here. Start Docker on it, or install Docker, and run this again. To run the agent under another service manager, see https://docs.realuptime.io/monitor-agent#install"
   need curl; need tar
@@ -456,6 +565,25 @@ install_systemd() {
     as_root useradd --system --no-create-home --shell /usr/sbin/nologin "$SERVICE_USER" 2>/dev/null \
       || as_root adduser --system --no-create-home --shell /usr/sbin/nologin "$SERVICE_USER"
   fi
+  have_old=0
+  if as_root test -f "$OLD_DIR/started" && service_stays_up; then
+    as_root rm -rf "$OLD_DIR"
+  fi
+  if as_root test -f "$OLD_DIR/unit"; then
+    have_old=1
+  elif [ -f "$UNIT_FILE" ] && systemctl is-active --quiet realuptime-agent.service; then
+    as_root rm -rf "$OLD_DIR"
+    as_root mkdir -m 0700 "$OLD_DIR"
+    as_root cp -a "$INSTALL_DIR" "$OLD_DIR/program"
+    as_root cp -a "$ENV_FILE" "$OLD_DIR/env"
+    as_root cp -a "$UNIT_FILE" "$OLD_DIR/unit.part"
+    as_root mv "$OLD_DIR/unit.part" "$OLD_DIR/unit"
+    have_old=1
+  fi
+  if [ "$have_old" = 1 ]; then
+    trap restore_systemd EXIT
+    trap 'exit 1' HUP INT TERM
+  fi
   as_root mkdir -p "$INSTALL_DIR" "$ENV_DIR"
   if [ "$BUILD" != go ] && node_ok; then
     as_root tar -xzf "$work/$artifact" -C "$INSTALL_DIR" --strip-components=1
@@ -469,6 +597,9 @@ install_systemd() {
 
   tmp="$(mktemp)"
   env_lines > "$tmp"
+  if as_root test -f "$ENV_FILE"; then
+    as_root cat "$ENV_FILE" | keep_settings "$tmp"
+  fi
   as_root install -m 0600 -o root -g root "$tmp" "$ENV_FILE"
   rm -f "$tmp"
 
@@ -503,8 +634,15 @@ UNIT
   rm -rf "$work"
 
   as_root systemctl daemon-reload
-  as_root systemctl enable --now realuptime-agent.service
-  say "done. systemctl status realuptime-agent; the agent appears in the dashboard within a minute."
+  as_root systemctl enable realuptime-agent.service
+  as_root systemctl restart realuptime-agent.service
+  [ "$have_old" = 0 ] || as_root touch "$OLD_DIR/started"
+  if ! service_stays_up; then
+    die "agent $version did not stay running. Its last message: $(as_root journalctl _SYSTEMD_UNIT=realuptime-agent.service -n 1 -o cat 2>/dev/null || true). See all of them with: journalctl -u realuptime-agent"
+  fi
+  trap - EXIT HUP INT TERM
+  as_root rm -rf "$OLD_DIR"
+  say "done. Agent $version is running (systemctl status realuptime-agent); it appears in the dashboard within a minute."
 }
 
 # Single-quotes a value for a file the daemon's shell sources.
