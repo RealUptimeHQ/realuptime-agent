@@ -56,18 +56,17 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-/** A server source file these contract tests pin the agent against, read from
- * REALUPTIME_SERVER_SRC: the server source tree (the gate fetches the
- * files it needs). Unset, as in the public mirror or a bare local
- * run, the test skips; set, the file must be there. ci/gate.sh sets it. */
+/** A server source file these contract tests pin the agent against, from the
+ * copies in server-files. The public mirror does not carry that folder, and
+ * there the test skips. */
 function serverFile(rel: string, ctx: { skip: () => void }): string {
-  const root = process.env.REALUPTIME_SERVER_SRC;
-  if (!root) {
+  const root = join(HERE, "server-files");
+  if (!existsSync(root)) {
     ctx.skip();
     return "";
   }
   const path = join(root, rel);
-  if (!existsSync(path)) throw new Error(`REALUPTIME_SERVER_SRC has no ${rel}`);
+  if (!existsSync(path)) throw new Error(`server-files has no ${rel}`);
   return path;
 }
 
@@ -624,6 +623,7 @@ describe("dependency hygiene", () => {
       "http-assertions.ts",
       "log.ts",
       "metrics-buffer.ts",
+      "address-mask.ts",
       "json-path.ts",
       "platform.ts",
       "runtime.ts",
@@ -679,6 +679,36 @@ describe("json-path duplicate", () => {
     const fleet = readFileSync(fleetPath, "utf8");
 
     expect(bodyOf(agent)).toBe(bodyOf(fleet));
+  });
+});
+
+/**
+ * `address-mask.ts` is a copy of the server's module too. Its results are
+ * pinned, not its text.
+ */
+describe("address-mask duplicate", () => {
+  it("hides what packages/db/address-mask.ts hides, the same way", async (ctx) => {
+    const { hideSignIns: agent } = await import("./address-mask.ts");
+    const { hideSignIns: server } = await import(serverFile("packages/db/address-mask.ts", ctx));
+    const secrets = [
+      "https://ann:PLANTED@shop.example/path?q=1",
+      "https://ann:a/bPLANTED@shop.example/path",
+      "https://ann%40x:s%3APLANTED%40@shop.example/p",
+      "postgres://ann:PLANTED@db.example:5432/app",
+      "https%3A%2F%2Fann%3APLANTED%40shop.example%2Fpath",
+      "ann:PLANTED@shop.example",
+      "Authorization: Bearer PLANTED1234567890PLANTED",
+      "Authorization: Basic UExBTlRFRDpQTEFOVEVEMTIzNA==",
+      "https://hooks.slack.com/services/T0/B0/abcdefghijklmnopPLANTED",
+      "https://discord.com/api/webhooks/123456789012345678/PLANTEDabcdefghijklmnopqrstuvwxyz",
+    ];
+    for (const secret of secrets) {
+      expect(server(secret), secret).not.toBe(secret);
+      expect(agent(secret), secret).toBe(server(secret));
+    }
+    for (const plain of ["status is down", "https://shop.example/path?q=1", "mail ann@shop.example", "12:30 @ noon", ""]) {
+      expect(agent(plain), plain).toBe(server(plain));
+    }
   });
 });
 

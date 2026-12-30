@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.2 (2026-12-30)
+
+
+### Bug Fixes
+
+* **agent:** bring the masking of sign-ins to the server's newest version
+* **agent:** bring the masking of sign-ins to the server's newest version
+* **agent:** build the single-file Linux programs on Node.js 22.24.0
+* **agent:** ship a clean image, start on Kubernetes, and add the first gate file
+* **agent:** start on Kubernetes, and hide sign-ins before a reason is cut
+* **agent:** survive an HTML-encoded equals sign in a webhook address, and pin the masking to the server's
+* **image:** drop npm and yarn from the agent image, pin its base and the Kubernetes version
+* **image:** name the base's Node.js version, and the Kubernetes image by digest too
+
 ## 0.7.1 (2026-12-24)
 
 

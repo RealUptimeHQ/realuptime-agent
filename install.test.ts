@@ -20,29 +20,29 @@ import { describe, expect, it } from "vitest";
  * The installers (REA-181) are served by the website from apps/web/public/agent
  * in the server source tree as byte-identical copies of the files in
  * agent/install, the same hand-kept-duplicate arrangement wire-contract.test.ts
- * pins for json-path.ts. Pinned here, against REALUPTIME_SERVER_SRC (see
+ * pins for json-path.ts. Pinned here, against the copies in server-files (see
  * wire-contract.test.ts), so an edit to one copy without the other fails
  * before it ships a different installer to `curl | sh` than the one reviewed
  * in the agent tree. A few structural properties of the scripts are pinned
  * too: the ones a customer's security reviewer would check first.
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SERVER_SRC = process.env.REALUPTIME_SERVER_SRC;
-const WEB_PUBLIC = SERVER_SRC ? join(SERVER_SRC, "apps", "web", "public", "agent") : "";
+const SERVER_FILES = join(HERE, "server-files");
+const WEB_PUBLIC = join(SERVER_FILES, "apps", "web", "public", "agent");
 
-// Without the website tree (the public mirror, a bare local run) the
+// Without the server's files (the public mirror) the
 // byte-identity cross-checks have nothing to compare and skip; the
 // structural pins below still run everywhere.
-const IN_MONOREPO = Boolean(SERVER_SRC);
+const HAS_SERVER_FILES = existsSync(SERVER_FILES);
 
 describe("installers", () => {
-  it.skipIf(!IN_MONOREPO)("the served Linux installer is byte-identical to the reviewed one", () => {
+  it.skipIf(!HAS_SERVER_FILES)("the served Linux installer is byte-identical to the reviewed one", () => {
     expect(readFileSync(join(WEB_PUBLIC, "install.sh"), "utf8")).toBe(
       readFileSync(join(HERE, "install", "install.sh"), "utf8"),
     );
   });
 
-  it.skipIf(!IN_MONOREPO)("the served Windows installer is byte-identical to the reviewed one", () => {
+  it.skipIf(!HAS_SERVER_FILES)("the served Windows installer is byte-identical to the reviewed one", () => {
     expect(readFileSync(join(WEB_PUBLIC, "install.ps1"), "utf8")).toBe(
       readFileSync(join(HERE, "install", "install-windows.ps1"), "utf8"),
     );
@@ -55,7 +55,7 @@ describe("installers", () => {
   // `sha256sum install.sh > install.sh.sha256` in agent/install, then
   // copy it to apps/web/public/agent in the main repository) fails here instead of shipping a
   // published hash that no longer matches what curl actually fetches.
-  it.skipIf(!IN_MONOREPO)("the published SHA256 for the Linux installer matches its actual contents, in both copies", () => {
+  it.skipIf(!HAS_SERVER_FILES)("the published SHA256 for the Linux installer matches its actual contents, in both copies", () => {
     const script = readFileSync(join(HERE, "install", "install.sh"));
     const expected = createHash("sha256").update(script).digest("hex");
 
@@ -149,8 +149,8 @@ describe("installers", () => {
     const sh = readFileSync(join(HERE, "install", "install.sh"), "utf8");
     const pinned = /RELEASE_PUBKEY_PEM="([^"]+)"/.exec(sh)?.[1];
     expect(pinned).toContain("BEGIN PUBLIC KEY");
-    const served = join(SERVER_SRC ?? "", "apps", "web", "public", ".well-known", "cosign.pub");
-    if (IN_MONOREPO) expect(pinned).toBe(readFileSync(served, "utf8").trim());
+    const served = join(SERVER_FILES, "apps", "web", "public", ".well-known", "cosign.pub");
+    if (HAS_SERVER_FILES) expect(pinned).toBe(readFileSync(served, "utf8").trim());
   });
 
   it("the Windows installer verifies the checksum and runs the agent as LOCAL SERVICE under Task Scheduler", () => {
@@ -246,6 +246,21 @@ describe("installers", () => {
     expect(yaml).toContain("runAsNonRoot: true");
     expect(yaml).toContain("readOnlyRootFilesystem: true");
     expect(yaml).not.toContain("privileged: true");
+  });
+
+  it("the DaemonSet's container can read its token file, and other users can't", () => {
+    // A Secret's files belong to root. The container's user reads them only
+    // through the pod's fsGroup, so without it the agent never starts.
+    const yaml = readFileSync(join(HERE, "deploy", "kubernetes", "daemonset.yaml"), "utf8");
+    const pod = yaml.slice(yaml.indexOf("\n    spec:\n"));
+    const group = pod.match(/\n {6}securityContext:\n {8}fsGroup: (\d+)\n/)?.[1];
+    const user = pod.match(/\n {12}runAsUser: (\d+)\n/)?.[1];
+    expect(user).toBeDefined();
+    expect(user).not.toBe("0");
+    expect(group).toBe(user);
+    const mode = Number.parseInt(pod.match(/\n {12}defaultMode: (0\d+)\n/)?.[1] ?? "", 8);
+    expect(mode & 0o040).toBe(0o040);
+    expect(mode & 0o027).toBe(0);
   });
 });
 

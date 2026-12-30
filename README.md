@@ -133,6 +133,9 @@ with one token per node held in a Secret (see the comments in the manifest
 for the exact `kubectl create secret` line). Set `REALUPTIME_CLUSTER` once
 per cluster; the dashboard groups hosts by it.
 
+The manifest names one released version of the image. To update, apply the
+current manifest again with your cluster's name in it.
+
 ### apt / yum
 
 Package build scripts and the repository layout are in `packaging/`

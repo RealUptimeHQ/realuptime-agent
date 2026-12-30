@@ -17,6 +17,7 @@
 # file to read through REALUPTIME_TOKEN_FILE=/etc/realuptime/tokens/$(NODE_NAME)
 # (Kubernetes expands $(NODE_NAME) from the downward-API variable above it).
 #
+#   kubectl create namespace realuptime
 #   kubectl -n realuptime create secret generic realuptime-agent-tokens \
 #     --from-literal=node-a=rua_... --from-literal=node-b=rua_... --from-literal=node-c=rua_...
 #
@@ -64,6 +65,10 @@ spec:
       hostPID: true
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
+      # Kubernetes mounts a Secret's files as root's. The agent runs as user
+      # 1000 and reads its token through this group; nobody else can.
+      securityContext:
+        fsGroup: 1000
       tolerations:
         # Run on control-plane nodes too; a cluster view that skips them is
         # a partial one.
@@ -75,7 +80,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: agent
-          image: ghcr.io/realuptimehq/agent:latest
+          image: ghcr.io/realuptimehq/agent:0.7.2@sha256:f5b2e15183a80de276e7a39855fe7ef98f953952373dba25c70feba5fe429104
           imagePullPolicy: IfNotPresent
           env:
             - name: NODE_NAME
@@ -117,4 +122,4 @@ spec:
         - name: tokens
           secret:
             secretName: realuptime-agent-tokens
-            defaultMode: 0400
+            defaultMode: 0440

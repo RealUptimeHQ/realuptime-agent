@@ -1,3 +1,5 @@
+import { hideSignIns } from "./address-mask.ts";
+
 /**
  * JSON-path assertions for http checks (REA-176; migrations/096), evaluated
  * on the customer's own machine for an agent-bound http check.
@@ -14,8 +16,8 @@
  * check.
  *
  * The duplicate is byte-for-byte identical below the header, which is
- * possible here and not for most modules because this one imports nothing at
- * all.
+ * possible here and not for most modules because this one imports nothing but
+ * `address-mask.ts`, which both sides have.
  *
  * ## Why this is not the regex we refused
  *
@@ -282,7 +284,10 @@ export function describeNonScalar(value: unknown): string {
  */
 export const MAX_REASON_VALUE_CHARS = 120;
 
-export function clipForReason(text: string): string {
+const READ_AHEAD = 4096;
+
+export function clipForReason(raw: string): string {
+  const text = hideSignIns(raw.slice(0, MAX_REASON_VALUE_CHARS + READ_AHEAD));
   return text.length <= MAX_REASON_VALUE_CHARS ? text : `${text.slice(0, MAX_REASON_VALUE_CHARS)}...`;
 }
 

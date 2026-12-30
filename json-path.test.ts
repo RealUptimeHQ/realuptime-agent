@@ -317,6 +317,45 @@ describe("parseJsonPath", () => {
   });
 });
 
+describe("a sign-in in a failure reason", () => {
+  const texts = [
+    "https://ann:PLANTED@shop.example/path",
+    "https://ann:a/bPLANTED@shop.example/path",
+    "postgres://ann:PLANTED@db.example:5432/app",
+    "Authorization: Bearer PLANTED1234567890PLANTED",
+  ];
+
+  it("is hidden wherever the clip falls", () => {
+    for (const text of texts) {
+      for (let pad = 0; pad <= MAX_REASON_VALUE_CHARS; pad += 1) {
+        const body = JSON.stringify({ a: "x ".repeat(MAX_REASON_VALUE_CHARS).slice(0, pad) + text });
+        const result = evaluateJsonAssertion(
+          { assertion_json_path: "a", assertion_json_op: "equals", assertion_json_value: "ok" },
+          body,
+          false,
+          262_144,
+        );
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.reason, `${pad} signs before ${text}`).not.toContain("PLA");
+      }
+    }
+  });
+});
+
+it("quotes a webhook address with an HTML-encoded sign in it without its secret", () => {
+  for (const sign of ["&equals;", "&amp;", "&colon;", "&sol;", "&quot;", "&#61;", "&#x3d;"]) {
+    const url = `https://hooks.slack.com/services/T0/B0/abcdefghijklmnopPLANTED${sign}x`;
+    const result = evaluateJsonAssertion(
+      { assertion_json_path: "a", assertion_json_op: "equals", assertion_json_value: "ok" },
+      JSON.stringify({ a: url }),
+      false,
+      262_144,
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason, sign).not.toContain("PLANTED");
+  }
+});
+
 describe("resolveJsonPath", () => {
   it("tells an absent key apart from a present null", () => {
     const doc = { a: null };

@@ -20,7 +20,7 @@
 # produced it.
 set -eu
 
-NODE_VERSION="${REALUPTIME_AGENT_NODE_VERSION:-22.22.0}"
+NODE_VERSION="${REALUPTIME_AGENT_NODE_VERSION:-22.24.0}"
 TARGETS="${REALUPTIME_AGENT_BINARY_TARGETS:-linux-x64 linux-arm64}"
 NODE_DIST="https://nodejs.org/dist/v$NODE_VERSION"
 # postject writes the blob into the binary's resource section; the fuse is

@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 
 /**
  * The README's install commands are the ones the website publishes, from the
- * server's own builder of them (apps/web/lib/agent-install.ts), read from
- * REALUPTIME_SERVER_SRC. Unset, as in the public mirror or a bare local run,
- * the test skips; ci/gate.sh sets it.
+ * server's own builder of them (apps/web/lib/agent-install.ts), copied into
+ * server-files. The public mirror does not carry that folder, and there the
+ * test skips.
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const README = readFileSync(join(HERE, "README.md"), "utf8");
@@ -19,13 +19,13 @@ type InstallModule = {
 };
 
 async function serverInstall(ctx: { skip: () => void }): Promise<InstallModule> {
-  const root = process.env.REALUPTIME_SERVER_SRC;
-  if (!root) {
+  const root = join(HERE, "server-files");
+  if (!existsSync(root)) {
     ctx.skip();
     return undefined as never;
   }
   const path = join(root, "apps/web/lib/agent-install.ts");
-  if (!existsSync(path)) throw new Error("REALUPTIME_SERVER_SRC has no apps/web/lib/agent-install.ts");
+  if (!existsSync(path)) throw new Error("server-files has no apps/web/lib/agent-install.ts");
   return (await import(pathToFileURL(path).href)) as InstallModule;
 }
 
