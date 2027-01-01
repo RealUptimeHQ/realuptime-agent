@@ -125,8 +125,8 @@ function Install-RealUptimeAgent {
   if ($Token -notlike "rua_*") { throw "that does not look like an agent token (expected rua_...)" }
 
   if ($Build -ne "go") {
-    $node = Get-Command node.exe -ErrorAction SilentlyContinue
-    if (-not $node) { throw "Node.js 22 or newer is required (https://nodejs.org), or install the Go build with -Build go." }
+    $nodeExe = Get-Command node.exe -ErrorAction SilentlyContinue
+    if (-not $nodeExe) { throw "Node.js 22 or newer is required (https://nodejs.org), or install the Go build with -Build go." }
     $major = [int]((& node.exe -p "process.versions.node.split('.')[0]").Trim())
     if ($major -lt 22) { throw "Node.js $major found; 22 or newer is required." }
   }

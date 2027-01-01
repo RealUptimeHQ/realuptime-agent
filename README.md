@@ -101,7 +101,7 @@ services:
 From an elevated PowerShell, with Node.js 22+ installed:
 
 ```
-iwr -useb https://realuptime.io/agent/install.ps1 | iex; Install-RealUptimeAgent -Token rua_your_token_here
+$env:REALUPTIME_TOKEN='rua_your_token_here'; iwr -useb https://realuptime.io/agent/install.ps1 | iex
 ```
 
 This registers a Scheduled Task that starts at boot as `LOCAL SERVICE` and
@@ -157,9 +157,11 @@ measured beside this build:
 curl -fsSL https://realuptime.io/agent/install.sh | REALUPTIME_TOKEN=rua_... sh -s -- --build go
 ```
 
-On Windows, `Install-RealUptimeAgent -Token rua_... -Build go`. The installer
-picks the systemd method on Linux and launchd on macOS; `--build go` with
-`--method docker` is refused, since the image is the Node.js build.
+On Windows, put `$env:REALUPTIME_AGENT_BUILD='go';` in front of the command
+for Windows Server above. That choice lasts as long as the PowerShell window:
+open a new one to install the Node.js build again. The installer picks the
+systemd method on Linux and launchd on macOS; `--build go` with `--method docker` is refused, since the
+image is the Node.js build.
 
 ### From source
 
@@ -710,8 +712,12 @@ These are limits built into the program, not settings you can turn on:
 - **It writes no files.** The result and metrics queues are in memory.
   Nothing is spooled to disk.
 - **It does not read your data.** For an http check it reads the status line
-  and immediately aborts the response body; the body is never buffered, never
-  inspected, and never logged. A tcp check writes nothing to the socket and
+  and headers and immediately aborts the response body. When the monitor has a
+  rule about the text or JSON of the response, it reads up to 256 KB of the
+  body to check that rule. When a JSON rule fails, the error string holds the
+  value found at that path, up to 120 characters; when a rule that a header
+  equals a value fails, it holds that header's value. The rest of the body is
+  never logged or sent. A tcp check writes nothing to the socket and
   reads nothing from it. A dns check reads only the records it queried for.
 - **It sends nothing but check results, server health, and -- rarely, and only
   when you have opted a source in -- a log snapshot.** Each check result is a
